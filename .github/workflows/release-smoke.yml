@@ -1,6 +1,11 @@
 # Smoke-test every release artifact on real OS/arch hardware — FREE runners, public repo.
 # Proves "runs out of the box": download (anonymous), verify signature, boot, run one command.
 # Triggers: any release published, or manual dispatch. Runs on GitHub's free hosted runners.
+#
+# minisign provisioning: brew on macOS, apt on Debian/Ubuntu, upstream jedisct1/minisign
+# release zip elsewhere (win64 zip carries x86_64/ and aarch64/ minisign.exe builds — both
+# Windows runners take the matching arch). The desktop-app job skips releases without a dmg
+# instead of failing: CLI-only releases are valid releases.
 
 name: release-smoke
 
@@ -24,11 +29,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macOS,  arch: arm64, runner: macos-15,        asset: xlaunch-cli-macos-arm64 }
-          - { os: macOS,  arch: x64,   runner: macos-15-intel,  asset: xlaunch-cli-macos-x64 }
-          - { os: Windows, arch: x64,  runner: windows-latest,  asset: xlaunch-cli-windows-x64.exe }
-          - { os: Windows, arch: arm64, runner: windows-11-arm, asset: xlaunch-cli-windows-arm64.exe }
-          - { os: Linux,  arch: x64,   runner: ubuntu-latest,   asset: xlaunch-cli-linux-x64 }
+          - { os: macOS,  arch: arm64, runner: macos-15,         asset: xlaunch-cli-macos-arm64 }
+          - { os: macOS,  arch: x64,   runner: macos-15-intel,   asset: xlaunch-cli-macos-x64 }
+          - { os: Windows, arch: x64,  runner: windows-latest,   asset: xlaunch-cli-windows-x64.exe }
+          - { os: Windows, arch: arm64, runner: windows-11-arm,  asset: xlaunch-cli-windows-arm64.exe }
+          - { os: Linux,  arch: x64,   runner: ubuntu-latest,    asset: xlaunch-cli-linux-x64 }
           - { os: Linux,  arch: arm64, runner: ubuntu-24.04-arm, asset: xlaunch-cli-linux-arm64 }
     steps:
       - name: Resolve tag
@@ -52,23 +57,43 @@ jobs:
           curl -fsSL -o "$ASSET.minisig"          "$BASE/$ASSET.minisig"
           curl -fsSL -o xlaunch.pub               "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
 
+      - name: Install minisign
+        shell: bash
+        run: |
+          set -e
+          case "$(uname -s)" in
+            Darwin)
+              brew install -q minisign
+              ;;
+            Linux)
+              if command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+              else
+                echo "no apt: provisioning upstream binary" >&2
+                curl -fsSL -o ms.tgz https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+                tar -xzf ms.tgz
+                sudo install -m 0755 minisign-*/minisign /usr/local/bin/minisign
+              fi
+              ;;
+            MINGW*|MSYS*|Windows_NT)
+              curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip
+              unzip -o -q ms.zip
+              case "${{ matrix.arch }}" in
+                arm64) install -m 0755 minisign-win64/aarch64/minisign.exe minisign.exe ;;
+                *)     install -m 0755 minisign-win64/x86_64/minisign.exe minisign.exe ;;
+              esac
+              echo "$(pwd)" >> "$GITHUB_PATH"
+              ;;
+          esac
+          minisign -v 2>/dev/null || ./minisign.exe -v 2>/dev/null || true
+
       - name: Verify minisign signature (trust anchor check)
         shell: bash
         env:
           ASSET: ${{ matrix.asset }}
         run: |
-          # macOS runners ship brew; Linux/Windows: single static binary download
-          if [ "$(uname -s)" = "Darwin" ]; then
-            brew install -q minisign
-          elif [ "$(uname -s)" = "Linux" ]; then
-            curl -fsSL -o /usr/local/bin/minisign "https://github.com/jedisign/minisign/releases/latest/download/minisign-linux-x64" 2>/dev/null || \
-              { sudo apt-get update -qq && sudo apt-get install -y -qq minisign; }
-            chmod +x /usr/local/bin/minisign 2>/dev/null || true
-          else
-            curl -fsSL -o minisign.exe "https://github.com/jedisign/minisign/releases/latest/download/minisign-windows-x64.exe"
-            echo "$(pwd)" >> "$GITHUB_PATH"
-          fi
-          minisign -V -p xlaunch.pub -m "$ASSET"
+          if [ -x ./minisign.exe ]; then MS=./minisign.exe; else MS=minisign; fi
+          "$MS" -V -p xlaunch.pub -x "$ASSET.minisig" -m "$ASSET"
 
       - name: Boot and run one real command
         shell: bash
@@ -77,11 +102,11 @@ jobs:
         run: |
           case "$(uname -s)" in
             Darwin|Linux) chmod +x "$ASSET"; OUT="$(./"$ASSET" --version)" ;;
-            MINGW*|MSYS*|Windows_NT) OUT="$(./"$ASSET.exe" --version 2>/dev/null || ./"$ASSET" --version)" ;;
+            MINGW*|MSYS*|Windows_NT) OUT="$(./"$ASSET" --version 2>/dev/null || ./"$ASSET.exe" --version)" ;;
           esac
           echo "version output: $OUT"
           case "$OUT" in
-            *xlaunch*|*[0-9].[0-9]*) echo "SMOKE PASS" ;;
+            *[0-9].[0-9]*) echo "SMOKE PASS" ;;
             *) echo "SMOKE FAIL: no version output"; exit 1 ;;
           esac
 
@@ -98,7 +123,21 @@ jobs:
             echo "tag=$(curl -fsSL https://api.github.com/repos/${{ github.repository }}/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Skip when the release ships no desktop dmg
+        id: dmg
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          DMG="Xlaunch-${TAG#xlaunch-v}-mac-arm64.dmg"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$DMG"
+          CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL")"
+          if [ "$CODE" = "200" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "no $DMG in this release ($CODE) — desktop smoke skipped; CLI smoke covers this release"
+          fi
+
       - name: Download dmg + verify + mount + check bundle
+        if: steps.dmg.outputs.present == 'true'
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
@@ -108,7 +147,7 @@ jobs:
           curl -fsSL -o "$DMG.minisig" "$BASE/$DMG.minisig"
           curl -fsSL -o xlaunch.pub "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
           brew install -q minisign
-          minisign -V -p xlaunch.pub -m "$DMG"
+          minisign -V -p xlaunch.pub -x "$DMG.minisig" -m "$DMG"
           hdiutil attach "$DMG" -nobrowse -quiet
           APP="$(ls /Volumes/*/Xlaunch*.app | head -1)"
           test -d "$APP" || { echo "no app bundle in dmg"; exit 1; }
