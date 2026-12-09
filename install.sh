@@ -37,7 +37,7 @@ command -v minisign >/dev/null 2>&1 || {
   if command -v brew >/dev/null 2>&1; then
     brew install -q minisign || die "brew install minisign failed"
   else
-    die "install minisign first (https://jedisign.github.io/minisign — or brew)"
+    die "install minisign first (https://github.com/jedisct1/minisign/releases — or brew)"
   fi
 }
 
