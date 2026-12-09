@@ -57,28 +57,32 @@ jobs:
           curl -fsSL -o "$ASSET.minisig"          "$BASE/$ASSET.minisig"
           curl -fsSL -o xlaunch.pub               "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
 
-      - name: Install minisign
+      - name: Install minisign 2.0.1 (upstream, all platforms)
         shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -e
+          # Pin the upstream minisign 2.x everywhere: the release signatures are
+          # minisign2 (SLH-DSA); distro/brew minisign 1.x cannot verify them.
           case "$(uname -s)" in
             Darwin)
-              brew install -q minisign
+              curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-macos.zip
+              unzip -o -q ms.zip
+              sudo install -m 0755 minisign /usr/local/bin/minisign
               ;;
             Linux)
-              if command -v apt-get >/dev/null 2>&1; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq minisign
-              else
-                echo "no apt: provisioning upstream binary" >&2
-                curl -fsSL -o ms.tgz https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
-                tar -xzf ms.tgz
-                sudo install -m 0755 minisign-*/minisign /usr/local/bin/minisign
-              fi
+              curl -fsSL -o ms.tgz https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+              tar -xzf ms.tgz
+              case "$ARCH" in
+                arm64) sudo install -m 0755 minisign-linux/aarch64/minisign /usr/local/bin/minisign ;;
+                *)     sudo install -m 0755 minisign-linux/x86_64/minisign /usr/local/bin/minisign ;;
+              esac
               ;;
             MINGW*|MSYS*|Windows_NT)
               curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip
               unzip -o -q ms.zip
-              case "${{ matrix.arch }}" in
+              case "$ARCH" in
                 arm64) install -m 0755 minisign-win64/aarch64/minisign.exe minisign.exe ;;
                 *)     install -m 0755 minisign-win64/x86_64/minisign.exe minisign.exe ;;
               esac
@@ -146,7 +150,8 @@ jobs:
           curl -fL --retry 3 -o "$DMG" "$BASE/$DMG"
           curl -fsSL -o "$DMG.minisig" "$BASE/$DMG.minisig"
           curl -fsSL -o xlaunch.pub "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
-          brew install -q minisign
+          curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-macos.zip
+          unzip -o -q ms.zip && sudo install -m 0755 minisign /usr/local/bin/minisign
           minisign -V -p xlaunch.pub -x "$DMG.minisig" -m "$DMG"
           hdiutil attach "$DMG" -nobrowse -quiet
           APP="$(ls /Volumes/*/Xlaunch*.app | head -1)"
