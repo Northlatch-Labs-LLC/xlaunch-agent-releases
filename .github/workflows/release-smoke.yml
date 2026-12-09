@@ -1,0 +1,118 @@
+# Smoke-test every release artifact on real OS/arch hardware — FREE runners, public repo.
+# Proves "runs out of the box": download (anonymous), verify signature, boot, run one command.
+# Triggers: any release published, or manual dispatch. Runs on GitHub's free hosted runners.
+
+name: release-smoke
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to smoke-test (e.g. xlaunch-v0.3.0-beta.6)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-cli:
+    name: CLI on ${{ matrix.os }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macOS,  arch: arm64, runner: macos-15,        asset: xlaunch-cli-macos-arm64 }
+          - { os: macOS,  arch: x64,   runner: macos-15-intel,  asset: xlaunch-cli-macos-x64 }
+          - { os: Windows, arch: x64,  runner: windows-latest,  asset: xlaunch-cli-windows-x64.exe }
+          - { os: Windows, arch: arm64, runner: windows-11-arm, asset: xlaunch-cli-windows-arm64.exe }
+          - { os: Linux,  arch: x64,   runner: ubuntu-latest,   asset: xlaunch-cli-linux-x64 }
+          - { os: Linux,  arch: arm64, runner: ubuntu-24.04-arm, asset: xlaunch-cli-linux-arm64 }
+    steps:
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(curl -fsSL https://api.github.com/repos/${{ github.repository }}/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch artifact + signature + key
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          curl -fL --retry 3 -o "$ASSET"          "$BASE/$ASSET"
+          curl -fsSL -o "$ASSET.minisig"          "$BASE/$ASSET.minisig"
+          curl -fsSL -o xlaunch.pub               "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
+
+      - name: Verify minisign signature (trust anchor check)
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          # macOS runners ship brew; Linux/Windows: single static binary download
+          if [ "$(uname -s)" = "Darwin" ]; then
+            brew install -q minisign
+          elif [ "$(uname -s)" = "Linux" ]; then
+            curl -fsSL -o /usr/local/bin/minisign "https://github.com/jedisign/minisign/releases/latest/download/minisign-linux-x64" 2>/dev/null || \
+              { sudo apt-get update -qq && sudo apt-get install -y -qq minisign; }
+            chmod +x /usr/local/bin/minisign 2>/dev/null || true
+          else
+            curl -fsSL -o minisign.exe "https://github.com/jedisign/minisign/releases/latest/download/minisign-windows-x64.exe"
+            echo "$(pwd)" >> "$GITHUB_PATH"
+          fi
+          minisign -V -p xlaunch.pub -m "$ASSET"
+
+      - name: Boot and run one real command
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          case "$(uname -s)" in
+            Darwin|Linux) chmod +x "$ASSET"; OUT="$(./"$ASSET" --version)" ;;
+            MINGW*|MSYS*|Windows_NT) OUT="$(./"$ASSET.exe" --version 2>/dev/null || ./"$ASSET" --version)" ;;
+          esac
+          echo "version output: $OUT"
+          case "$OUT" in
+            *xlaunch*|*[0-9].[0-9]*) echo "SMOKE PASS" ;;
+            *) echo "SMOKE FAIL: no version output"; exit 1 ;;
+          esac
+
+  smoke-macos-app:
+    name: Desktop app on macOS (arm64)
+    runs-on: macos-15
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(curl -fsSL https://api.github.com/repos/${{ github.repository }}/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download dmg + verify + mount + check bundle
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          DMG="Xlaunch-${TAG#xlaunch-v}-mac-arm64.dmg"
+          curl -fL --retry 3 -o "$DMG" "$BASE/$DMG"
+          curl -fsSL -o "$DMG.minisig" "$BASE/$DMG.minisig"
+          curl -fsSL -o xlaunch.pub "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
+          brew install -q minisign
+          minisign -V -p xlaunch.pub -m "$DMG"
+          hdiutil attach "$DMG" -nobrowse -quiet
+          APP="$(ls /Volumes/*/Xlaunch*.app | head -1)"
+          test -d "$APP" || { echo "no app bundle in dmg"; exit 1; }
+          codesign -dv "$APP" 2>&1 | head -3 || true
+          echo "app bundle present and mountable: $APP"
+          hdiutil detach "$(echo "$APP" | cut -d/ -f1-4)" -force || true
+          echo "SMOKE PASS (bundle-level; first-launch UX validated by install.sh channel)"
