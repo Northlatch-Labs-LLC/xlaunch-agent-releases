@@ -81,7 +81,7 @@ jobs:
               ;;
             MINGW*|MSYS*|Windows_NT)
               curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip
-              unzip -o -q ms.zip
+              unzip -o -q ms.zip 2>/dev/null || powershell.exe -NoProfile -Command "Expand-Archive -Force ms.zip ." 
               case "$ARCH" in
                 arm64) install -m 0755 minisign-win64/aarch64/minisign.exe minisign.exe ;;
                 *)     install -m 0755 minisign-win64/x86_64/minisign.exe minisign.exe ;;
@@ -154,8 +154,9 @@ jobs:
           unzip -o -q ms.zip && sudo install -m 0755 minisign /usr/local/bin/minisign
           minisign -V -p xlaunch.pub -x "$DMG.minisig" -m "$DMG"
           hdiutil attach "$DMG" -nobrowse -quiet
-          APP="$(ls /Volumes/*/Xlaunch*.app | head -1)"
-          test -d "$APP" || { echo "no app bundle in dmg"; exit 1; }
+          sleep 3
+          APP="$(find /Volumes -maxdepth 2 -name 'Xlaunch*.app' 2>/dev/null | head -1)"
+          test -d "$APP" || { echo "no app bundle in dmg"; ls /Volumes/; exit 1; }
           codesign -dv "$APP" 2>&1 | head -3 || true
           echo "app bundle present and mountable: $APP"
           hdiutil detach "$(echo "$APP" | cut -d/ -f1-4)" -force || true
