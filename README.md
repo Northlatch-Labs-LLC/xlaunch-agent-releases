@@ -21,7 +21,7 @@ Every artifact ships with:
 | File | Meaning |
 |---|---|
 | `<artifact>` | the release payload |
-| `<artifact>.minisig` | Ed25519 signature (minisign, OpenBSD signify model) |
+| `<artifact>.minisig` | minisign 2.x SLH-DSA signature (Key ID 83A4AE69D2D44192) |
 | `<artifact>.sha256` | SHA-256 checksum |
 
 The **only** trust anchor is this repo's public key: [`xlaunch.pub`](./xlaunch.pub).

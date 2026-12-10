@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sign-release.sh — self-owned release signing for Xlaunch (NO Apple account, NO CA, NO spend).
 #
-# Model: OpenBSD signify / minisign. The ONLY trust anchor is the operator's Ed25519 key.
+# Model: OpenBSD signify / minisign. The ONLY trust anchor is the operator's minisign 2.x (SLH-DSA) key.
 # Every release artifact gets: minisign signature (.sig) + SHA256SUMS (+ .minisig for the sums).
 # macOS app bundles additionally get a FREE ad-hoc codesign (required for Apple Silicon launch).
 #

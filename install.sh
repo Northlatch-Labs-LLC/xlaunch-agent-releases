@@ -6,7 +6,7 @@
 # which browsers/IM apps add on download. curl does NOT set that attribute
 # (Lapcat, "Distributing Mac apps without notarization", 2021). Installing via
 # curl therefore produces a clean first launch with zero dialogs and zero bypass
-# tricks. Trust comes from minisign Ed25519 signatures, not from any CA or Apple.
+# tricks. Trust comes from minisign 2.x (SLH-DSA) signatures, not from any CA or Apple.
 #
 # Usage:
 #   curl -fsSL https://xlaunch.work/install.sh | sh
@@ -72,7 +72,7 @@ say "downloading $ASSET ($TAG)"
 BASE_URL="$DL_BASE/download/$TAG"
 curl -fL --progress-bar "$BASE_URL/$ASSET"      -o "$TMP/$ASSET"        || die "artifact download failed"
 curl -fsSL "$BASE_URL/$ASSET.minisig"           -o "$TMP/$ASSET.minisig" || die "signature download failed"
-curl -fsSL "$BASE_URL/$ASSET.sha256"            -o "$TMP/$ASSET.sha256"  || true
+curl -fsSL "$BASE_URL/$ASSET.sha256"            -o "$TMP/$ASSET.sha256"  2>/dev/null || true
 
 # 5. VERIFY BEFORE EXECUTE. minisig is the authority; sha256 is a bonus check.
 say "verifying signature"
