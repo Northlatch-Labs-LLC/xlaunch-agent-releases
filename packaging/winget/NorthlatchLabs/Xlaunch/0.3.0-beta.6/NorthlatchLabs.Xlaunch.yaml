@@ -1,0 +1,36 @@
+# Winget manifest — portable exe (no installer): files drop into a user dir.
+# Unsigned installers are accepted by the community repo (policy: microsoft/winget-pkgs #2701);
+# integrity is pinned by these SHA256 hashes and verifiable with minisign signatures on the release.
+YamlManifestType: singleton
+PackageIdentifier: NorthlatchLabs.Xlaunch
+PackageVersion: 0.3.0-beta.6
+PackageLocale: en-US
+Publisher: Northlatch Labs LLC
+PublisherUrl: https://xlaunch.work
+Moniker: xlaunch
+ShortDescription: The Xlaunch Agent harness CLI — autonomous coding-agent runtime.
+Description: |-
+  Xlaunch is an all-plugin agent harness: sessions, skills, subagents, workflows,
+  goals, schedules, and a 44-provider model gateway behind one CLI. Artifacts are
+  signed with the publisher's minisign key (see the releases repo) — no certificate
+  authority or store account participates in the trust chain.
+Tags:
+  - ai
+  - agent
+  - cli
+  - developer-tools
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/Northlatch-Labs-LLC/xlaunch-agent-releases/releases/download/xlaunch-v0.3.0-beta.6/xlaunch-cli-windows-x64.exe
+    InstallerSha256: dff73b441e54818d814e86a8580ba04f8bf6f42e1ccb8cf90c2734944e9ffa45
+    InstallerSwitches:
+      PortableCommandAlias: xlaunch
+  - Architecture: arm64
+    InstallerType: portable
+    InstallerUrl: https://github.com/Northlatch-Labs-LLC/xlaunch-agent-releases/releases/download/xlaunch-v0.3.0-beta.6/xlaunch-cli-windows-arm64.exe
+    InstallerSha256: f3accee612b3823ed26b3105d23eaad2b1c56eac57f3aa0bbdda2e7f5b21ccda
+    InstallerSwitches:
+      PortableCommandAlias: xlaunch
+ManifestType: singleton
+ManifestVersion: 1.6.0
