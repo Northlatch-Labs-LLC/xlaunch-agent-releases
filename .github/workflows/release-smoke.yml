@@ -161,3 +161,97 @@ jobs:
           echo "app bundle present and mountable: $APP"
           hdiutil detach "$(echo "$APP" | cut -d/ -f1-4)" -force || true
           echo "SMOKE PASS (bundle-level; first-launch UX validated by install.sh channel)"
+
+  smoke-windows-app:
+    name: Desktop app on Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(curl -fsSL https://api.github.com/repos/${{ github.repository }}/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip when the release ships no Windows installer
+        id: win
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          EXE="Xlaunch-${TAG#xlaunch-v}-win-x64.exe"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$EXE"
+          CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL")"
+          if [ "$CODE" = "200" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "no $EXE in this release ($CODE) — Windows desktop smoke skipped"
+          fi
+
+      - name: Download installer + verify minisign + check PE binary
+        if: steps.win.outputs.present == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          EXE="Xlaunch-${TAG#xlaunch-v}-win-x64.exe"
+          curl -fL --retry 3 -o "$EXE" "$BASE/$EXE"
+          curl -fsSL -o "$EXE.minisig" "$BASE/$EXE.minisig"
+          curl -fsSL -o xlaunch.pub "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
+          curl -fsSL -o ms.zip https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip
+          unzip -o -q ms.zip 2>/dev/null || powershell.exe -NoProfile -Command "Expand-Archive -Force ms.zip ."
+          install -m 0755 minisign-win64/x86_64/minisign.exe minisign.exe
+          ./minisign.exe -V -p xlaunch.pub -x "$EXE.minisig" -m "$EXE"
+          SIZE=$(wc -c < "$EXE")
+          [ "$SIZE" -gt 52428800 ] || { echo "installer unexpectedly small: $SIZE"; exit 1; }
+          MAGIC=$(head -c 2 "$EXE")
+          [ "$MAGIC" = "MZ" ] || { echo "not a valid PE executable"; exit 1; }
+          echo "SMOKE PASS ($EXE verified, ${SIZE} bytes, valid MZ PE)"
+
+  smoke-linux-app:
+    name: Desktop app on Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(curl -fsSL https://api.github.com/repos/${{ github.repository }}/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip when the release ships no Linux AppImage
+        id: appimage
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          APPIMG="Xlaunch-${TAG#xlaunch-v}-linux-x86_64.AppImage"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$APPIMG"
+          CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL")"
+          if [ "$CODE" = "200" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "no $APPIMG in this release ($CODE) — Linux desktop smoke skipped"
+          fi
+
+      - name: Download AppImage + verify minisign + extract bundle check
+        if: steps.appimage.outputs.present == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          APPIMG="Xlaunch-${TAG#xlaunch-v}-linux-x86_64.AppImage"
+          curl -fL --retry 3 -o "$APPIMG" "$BASE/$APPIMG"
+          curl -fsSL -o "$APPIMG.minisig" "$BASE/$APPIMG.minisig"
+          curl -fsSL -o xlaunch.pub "https://raw.githubusercontent.com/${{ github.repository }}/main/xlaunch.pub"
+          curl -fsSL -o ms.tgz https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          tar -xzf ms.tgz && sudo install -m 0755 minisign-linux/x86_64/minisign /usr/local/bin/minisign
+          minisign -V -p xlaunch.pub -x "$APPIMG.minisig" -m "$APPIMG"
+          chmod +x "$APPIMG"
+          ./"$APPIMG" --appimage-extract >/dev/null
+          test -f squashfs-root/resources/harness/node_modules/@xlaunch/cli/lib/bin.js
+          test -x squashfs-root/resources/node/bin/node
+          echo "SMOKE PASS ($APPIMG verified and extracted with embedded node + @xlaunch/cli)"
